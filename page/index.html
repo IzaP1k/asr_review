@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<title>Przegląd transkrypcji</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; color: #222; }
+  h1 { font-size: 20px; }
+  .box { border: 1px solid #ddd; border-radius: 10px; padding: 14px; margin: 14px 0; background: #fafafa; }
+  input { font-size: 15px; padding: 6px; }
+  button { font-size: 14px; padding: 6px 12px; cursor: pointer; }
+  .user { display: inline-block; margin: 4px 4px 0 0; padding: 2px 8px; border-radius: 8px; background: #e8f0fb; cursor: pointer; }
+  li { margin: 6px 0; }
+</style>
+</head>
+<body>
+<h1>Przegląd transkrypcji</h1>
+<div class="box" id="login">
+  <div>Kto ocenia? Imię albo pseudonim (oceny zapisują się osobno dla każdej osoby).</div>
+  <p><input id="name" placeholder="np. iza"> <button id="enter">Zaloguj</button></p>
+  <div id="users"></div>
+</div>
+<div class="box" id="logged" hidden>
+  Zalogowana osoba: <b id="who"></b> <button id="logout">zmień</button>
+</div>
+<h2>Wycinki</h2>
+<ul id="clips"></ul>
+<script>
+const clips = __CLIPS__;
+const users = __USERS__;
+const userKey = "asr_review_user";
+
+function login(name) {
+  if (!name.trim()) return;
+  localStorage.setItem(userKey, name.trim());
+  show();
+}
+
+function show() {
+  const name = localStorage.getItem(userKey);
+  document.getElementById("login").hidden = Boolean(name);
+  document.getElementById("logged").hidden = !name;
+  document.getElementById("who").textContent = name || "";
+  document.getElementById("clips").style.opacity = name ? 1 : 0.4;
+}
+
+for (const user of users) {
+  const tag = document.createElement("span");
+  tag.className = "user";
+  tag.textContent = user;
+  tag.onclick = () => login(user);
+  document.getElementById("users").appendChild(tag);
+}
+for (const clip of clips) {
+  const item = document.createElement("li");
+  const link = document.createElement("a");
+  link.href = "/clip/" + clip;
+  link.textContent = clip;
+  item.appendChild(link);
+  document.getElementById("clips").appendChild(item);
+}
+document.getElementById("enter").onclick = () => login(document.getElementById("name").value);
+document.getElementById("name").onkeydown = event => { if (event.key === "Enter") login(event.target.value); };
+document.getElementById("logout").onclick = () => { localStorage.removeItem(userKey); show(); };
+show();
+</script>
+</body>
+</html>

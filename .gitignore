@@ -1,0 +1,14 @@
+.venv/
+data/
+figures/
+.env
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.idea/
+.claude/
+*.wav
+*.mp3
+*.pkl
+.pytest_cache/
+.ruff_cache/

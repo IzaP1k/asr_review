@@ -1,0 +1,5 @@
+# only the annotation server (no GPU needed)
+numpy
+pandas
+scipy
+soundfile

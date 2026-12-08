@@ -1,0 +1,6 @@
+# environment .venv-whisper (Python 3.12)
+--extra-index-url https://download.pytorch.org/whl/cu128
+torch==2.8.0
+faster-whisper==1.2.1
+soundfile
+psutil

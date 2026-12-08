@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<title>Przegląd transkrypcji</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; background: #f4f4f2; color: #222; }
+  header { position: sticky; top: 0; background: #fff; padding: 10px 16px; border-bottom: 1px solid #ddd; z-index: 2; }
+  header h1 { font-size: 16px; margin: 0 0 6px; display: flex; gap: 12px; align-items: baseline; }
+  header h1 small { font-weight: normal; color: #555; font-size: 13px; }
+  audio { width: 100%; }
+  .bar { display: flex; gap: 10px; align-items: center; font-size: 13px; margin-top: 6px; flex-wrap: wrap; }
+  #saved { color: #1baf7a; }
+  main.wide { max-width: 1350px; }
+  /* the proposals have their own column: the bubbles wrap on the left and never go under them */
+  .branch { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 340px); gap: 14px; align-items: start; }
+  .branch > * { min-width: 0; overflow-wrap: anywhere; }
+  .row.overlap { flex-wrap: wrap; }
+  .row.overlap .bubble { flex: 1 1 240px; min-width: 0; max-width: 100%; }
+  .bubble { min-width: 0; overflow-wrap: anywhere; }
+  .flag, .bubble .rate { flex-wrap: wrap; }
+  @media (max-width: 900px) { .branch { grid-template-columns: minmax(0, 1fr); } }
+  .proposal { border: 2px dashed #2a78d6; border-radius: 10px; padding: 8px 10px; margin: 6px 0; background: #fff; font-size: 13px; }
+  .proposal del { color: #a33; }
+  main { max-width: 900px; margin: 0 auto; padding: 12px 16px 80px; }
+  .row { display: flex; gap: 8px; margin: 6px 0; }
+  .row.right { justify-content: flex-end; }
+  .row.overlap { justify-content: space-between; background: #fff3d6; border-radius: 8px; padding: 4px; }
+  .bubble { max-width: 70%; background: #fff; border: 1px solid #ddd; border-radius: 10px; padding: 8px 10px; cursor: pointer; }
+  .row.right .bubble { background: #e8f0fb; }
+  .bubble.active { outline: 3px solid #2a78d6; }
+  .meta { font-size: 11px; color: #666; margin-bottom: 3px; }
+  .flag { display: flex; gap: 4px; align-items: center; font-size: 11px; margin-top: 3px; }
+  .tag { padding: 1px 6px; border-radius: 8px; background: #eee; white-space: nowrap; }
+  .tag.tempo, .tag.word_time { background: #ffe3a3; }
+  .tag.repetition, .tag.junk { background: #ffc2c2; }
+  .tag.confidence, .tag.disagreement { background: #f5c6ef; }
+  .tag.speaker, .tag.overlap_osd { background: #c9e6ff; }
+  .tag.loud, .tag.event, .tag.text_in_silence { background: #d4f0c9; }
+  .tag.feature, .tag.f0_jump { background: #e0dcff; }
+  .flag.info { color: #777; font-style: italic; }
+  .tag.manual { background: #222; color: #fff; }
+  .detail { color: #555; overflow: hidden; text-overflow: ellipsis; }
+  button { font-size: 11px; padding: 2px 6px; border: 1px solid #bbb; background: #fafafa; border-radius: 6px; cursor: pointer; }
+  button.chosen.confirmed { background: #1baf7a; color: #fff; border-color: #1baf7a; }
+  button.chosen.rejected { background: #d64545; color: #fff; border-color: #d64545; }
+  button.chosen { background: #222; color: #fff; }
+  details { font-size: 12px; margin-top: 4px; color: #444; }
+  .rate { margin-top: 6px; display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+  .rate input { font-size: 11px; flex: 1; min-width: 120px; }
+  .form { margin-top: 6px; padding: 6px; border: 1px dashed #999; border-radius: 6px; display: grid; gap: 4px; font-size: 12px; background: #fff; }
+  .form input, .form select { font-size: 12px; }
+  .loose { font-size: 12px; color: #555; margin: 6px auto; max-width: 70%; padding: 4px 8px; border-left: 3px solid #bbb; cursor: pointer; }
+  .loose.mine { border-left-color: #222; }
+  #help { max-height: 45vh; overflow: auto; }
+  #help h2 { font-size: 12px; margin: 8px 0 2px; }
+  #help div { margin: 2px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1><a href="/">←</a> <span id="title"></span> <small>oceniasz jako: <b id="who"></b></small></h1>
+  <audio id="audio" controls preload="auto"></audio>
+  <div class="bar">
+    <span id="time">0.0 s</span>
+    <button id="add-here">+ flaga w miejscu odtwarzania</button>
+    <span id="progress"></span>
+    <span id="saved"></span>
+  </div>
+  <div id="here-form"></div>
+  <details id="help"><summary>Objaśnienia etykiet</summary></details>
+</header>
+<main id="chat"></main>
+<script>
+const data = __DATA__;
+const labels = data.labels;
+const clip = data.clip;
+const user = localStorage.getItem("asr_review_user");
+if (!user) location.href = "/";
+const api = "/api/state?clip=" + encodeURIComponent(clip.name) + "&user=" + encodeURIComponent(user);
+const audio = document.getElementById("audio");
+const speakers = [...new Set(data.segments.map(s => s.speaker))];
+const allFlags = data.segments.flatMap(s => s.flags).concat(data.loose)
+  .filter(f => !labels.info_kinds.includes(f.kind));
+let state = {ratings: {}, verdicts: {}, manual: []};
+let bubbles = [];
+const proposals = data.proposals || [];
+
+document.getElementById("title").textContent = clip.name;
+document.getElementById("who").textContent = user;
+audio.src = "/audio/" + clip.name;
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function quiet(node) {
+  node.addEventListener("click", event => event.stopPropagation());
+  return node;
+}
+
+function seek(time) {
+  audio.currentTime = time;
+  audio.play();
+}
+
+async function save() {
+  const response = await fetch(api, {method: "POST", body: JSON.stringify(state)});
+  const answer = await response.json();
+  document.getElementById("saved").textContent = answer.saved ? "zapisano " + answer.saved.slice(11) : "błąd zapisu";
+  progress();
+}
+
+function progress() {
+  const judged = allFlags.filter(f => state.verdicts[f.key]).length;
+  const rated = Object.keys(state.ratings).length;
+  const text = "flagi: " + judged + "/" + allFlags.length + " · segmenty: " + rated + "/" + data.segments.length;
+  document.getElementById("progress").textContent = text + " · własne: " + state.manual.length;
+}
+
+function helpSection(title, texts, names, tagClass) {
+  const help = document.getElementById("help");
+  help.appendChild(el("h2", "", title));
+  for (const [key, text] of Object.entries(texts)) {
+    const line = el("div");
+    line.append(el("span", tagClass ? "tag " + key : "tag", names ? names[key] : key), " " + text);
+    help.appendChild(line);
+  }
+}
+
+helpSection("Flagi automatyczne", labels.help.flags, null, true);
+helpSection("Ocena flagi", labels.help.verdicts, labels.verdicts);
+helpSection("Ocena segmentu", labels.help.ratings, labels.ratings);
+helpSection("Własna flaga (+ zgłoś błąd)", labels.help.manual, labels.manual);
+
+function verdictButtons(flag) {
+  const box = el("span");
+  for (const [key, text] of Object.entries(labels.verdicts)) {
+    const button = quiet(el("button", key, text));
+    button.title = labels.help.verdicts[key];
+    button.classList.toggle("chosen", (state.verdicts[flag.key] || {}).verdict === key);
+    button.onclick = () => {
+      const same = (state.verdicts[flag.key] || {}).verdict === key;
+      if (same) delete state.verdicts[flag.key];
+      else state.verdicts[flag.key] = {verdict: key};
+      render();
+      save();
+    };
+    box.appendChild(button);
+  }
+  return box;
+}
+
+// voice features: only information, without verdict buttons
+function infoLine(flag) {
+  const line = el("div", "flag info");
+  const tag = el("span", "tag " + flag.kind, "ciekawostka");
+  tag.title = labels.help.flags[flag.kind] || "";
+  const text = flag.detail.slice(flag.detail.indexOf(": ") + 2);
+  line.append(tag, el("span", "detail", text));
+  return line;
+}
+
+function flagLine(flag) {
+  if (labels.info_kinds.includes(flag.kind)) return infoLine(flag);
+  const line = el("div", "flag");
+  const tag = el("span", "tag " + flag.kind, flag.kind);
+  tag.title = labels.help.flags[flag.kind] || "";
+  const detail = el("span", "detail", flag.detail);
+  detail.title = flag.detail;
+  line.append(tag, detail, verdictButtons(flag));
+  return line;
+}
+
+function manualLine(flag) {
+  const line = el("div", "flag");
+  const text = [labels.manual[flag.kind], flag.text, flag.note].filter(Boolean).join(" · ");
+  const remove = quiet(el("button", "", "usuń"));
+  remove.onclick = () => {
+    state.manual = state.manual.filter(other => other.id !== flag.id);
+    render();
+    save();
+  };
+  const edit = quiet(el("button", "", "edytuj"));
+  edit.onclick = () => {
+    const form = manualForm(flag, () => form.remove(), flag);
+    line.after(form);
+  };
+  line.append(el("span", "tag manual", "moja"), el("span", "detail", text), edit, remove);
+  return line;
+}
+
+function manualForm(place, onDone, old) {
+  const form = quiet(el("div", "form"));
+  const kind = el("select");
+  for (const [key, text] of Object.entries(labels.manual)) {
+    const option = el("option", "", text);
+    option.value = key;
+    option.title = labels.help.manual[key];
+    kind.appendChild(option);
+  }
+  const fixed = el("input");
+  fixed.placeholder = "poprawny tekst (opcjonalnie)";
+  fixed.value = place.text || "";
+  if (old) kind.value = old.kind;
+  const note = el("input");
+  note.placeholder = "notatka";
+  note.value = old ? old.note : "";
+  const start = el("input");
+  const end = el("input");
+  start.type = end.type = "number";
+  start.step = end.step = "0.1";
+  start.value = place.start.toFixed(2);
+  end.value = place.end.toFixed(2);
+  const times = el("div");
+  times.append("od ", start, " do ", end, " s");
+  const add = el("button", "", "zapisz flagę");
+  const cancel = el("button", "", "anuluj");
+  add.onclick = () => {
+    const flag = {id: Date.now(), segment_id: place.segment_id, kind: kind.value, text: fixed.value, note: note.value};
+    const times = {start: Number(start.value), end: Number(end.value)};
+    if (old) Object.assign(old, flag, times, {id: old.id, edited: new Date().toISOString()});
+    else state.manual.push({...flag, ...times, created: new Date().toISOString()});
+    onDone();
+    render();
+    save();
+  };
+  cancel.onclick = onDone;
+  const buttons = el("div");
+  buttons.append(add, " ", cancel);
+  form.append(kind, fixed, note, times, buttons);
+  return form;
+}
+
+// OK rejects the not yet judged text and speaker flags; another rating takes back only those automatic verdicts
+function applyRating(segment, label) {
+  for (const flag of segment.flags) {
+    if (!labels.ok_rejects.includes(flag.kind)) continue;
+    const own = state.verdicts[flag.key];
+    if (label === "ok" && !own) state.verdicts[flag.key] = {verdict: "rejected", auto: segment.segment_id};
+    if (label !== "ok" && own && own.auto === segment.segment_id) delete state.verdicts[flag.key];
+  }
+}
+
+function rateBox(segment) {
+  const box = quiet(el("div", "rate"));
+  const own = state.ratings[segment.segment_id] || {label: "", note: ""};
+  for (const [key, text] of Object.entries(labels.ratings)) {
+    const button = el("button", "", text);
+    button.title = labels.help.ratings[key];
+    button.classList.toggle("chosen", own.label === key);
+    button.onclick = () => {
+      state.ratings[segment.segment_id] = {label: key, note: own.note};
+      applyRating(segment, key);
+      render();
+      save();
+    };
+    box.appendChild(button);
+  }
+  const note = el("input");
+  note.placeholder = "notatka do segmentu";
+  note.value = own.note;
+  note.onchange = () => {
+    state.ratings[segment.segment_id] = {label: own.label, note: note.value};
+    save();
+  };
+  const report = el("button", "", "+ zgłoś błąd");
+  report.onclick = () => {
+    const place = {segment_id: segment.segment_id, start: segment.start, end: segment.end, text: segment.text};
+    const form = manualForm(place, () => form.remove());
+    box.after(form);
+  };
+  box.append(note, report);
+  return box;
+}
+
+function modelBox(models) {
+  const box = quiet(el("details"));
+  box.appendChild(el("summary", "", "inne modele"));
+  for (const [name, text] of Object.entries(models)) {
+    box.appendChild(el("div", "", name + ": " + (text || "—")));
+  }
+  return box;
+}
+
+function bubble(segment) {
+  const box = el("div", "bubble");
+  const meta = el("div", "meta", segment.speaker + " · " + segment.start.toFixed(2) + "–" + segment.end.toFixed(2) + " s");
+  box.append(meta, el("div", "", segment.text));
+  segment.flags.forEach(flag => box.appendChild(quiet(flagLine(flag))));
+  state.manual.filter(f => f.segment_id === segment.segment_id).forEach(f => box.appendChild(quiet(manualLine(f))));
+  box.append(modelBox(segment.models), rateBox(segment));
+  box.onclick = () => seek(segment.start);
+  bubbles.push({box, segment});
+  return box;
+}
+
+function side(segment) {
+  return speakers.indexOf(segment.speaker) % 2 ? "right" : "left";
+}
+
+function looseRow(flag, mine) {
+  const box = el("div", mine ? "loose mine" : "loose");
+  box.appendChild(el("div", "meta", flag.start.toFixed(2) + "–" + flag.end.toFixed(2) + " s"));
+  box.appendChild(quiet(mine ? manualLine(flag) : flagLine(flag)));
+  box.onclick = () => seek(flag.start);
+  return {time: flag.start, node: box, ids: []};
+}
+
+// the right branch: what would stay after removing the repeated words, with a judgement of the proposal
+function proposalCard(pair) {
+  const card = el("div", "proposal");
+  card.appendChild(el("div", "meta", "PROPOZYCJA przetworzenia · " + pair.reason));
+  card.appendChild(el("div", "meta", "przed (przekreślone do usunięcia):"));
+  for (const segment of pair.before) {
+    const line = el("div", "", segment.speaker + ":");
+    for (const word of segment.words) line.append(" ", el(word.drop ? "del" : "span", "", word.text));
+    card.appendChild(line);
+  }
+  card.appendChild(el("div", "meta", "po:"));
+  for (const part of pair.after) card.appendChild(el("div", "", part.speaker + ": " + part.text));
+  const ids = pair.before.map(part => String(part.id));
+  for (const [key, old] of Object.entries(state.proposals || {})) {
+    const parts = key.split("-");
+    if (key === pair.key || parts.length !== 2 || !parts.every(id => ids.includes(id))) continue;
+    const text = "wcześniej (poprzednia wersja): usunąć segment " + parts[0] + " = " + (labels.proposals[old.verdict] || "—");
+    card.appendChild(el("div", "meta", text + (old.note ? " · " + old.note : "")));
+  }
+  const own = (state.proposals || {})[pair.key] || {verdict: "", note: ""};
+  const rate = el("div", "rate");
+  const set = (verdict, note) => {
+    state.proposals = {...state.proposals, [pair.key]: {verdict, note}};
+    render();
+    save();
+  };
+  for (const [key, text] of Object.entries(labels.proposals)) {
+    const button = el("button", "", text);
+    button.classList.toggle("chosen", own.verdict === key);
+    button.onclick = () => set(key, own.note);
+    rate.appendChild(button);
+  }
+  const note = el("input");
+  note.placeholder = "notatka do propozycji";
+  note.value = own.note;
+  note.onchange = () => set(own.verdict, note.value);
+  rate.appendChild(note);
+  card.appendChild(rate);
+  return card;
+}
+
+// put the proposals to the right of the row where their fragment starts
+function withProposals(row) {
+  if (!proposals.length) return row.node;
+  const found = proposals.filter(pair => row.ids.includes(pair.anchor));
+  const branch = el("div", "branch");
+  const right = el("div");
+  found.forEach(pair => right.appendChild(proposalCard(pair)));
+  branch.append(row.node, right);
+  return branch;
+}
+
+function chatRows() {
+  const rows = [];
+  const groups = {};
+  const owners = {};
+  for (const segment of data.segments) {
+    const key = segment.overlap_id;
+    if (key !== null && groups[key]) {
+      groups[key].appendChild(bubble(segment));
+      owners[key].push(segment.segment_id);
+      continue;
+    }
+    const row = el("div", "row " + (key !== null ? "overlap" : side(segment)));
+    row.appendChild(bubble(segment));
+    const ids = [segment.segment_id];
+    if (key !== null) {
+      groups[key] = row;
+      owners[key] = ids;
+    }
+    rows.push({time: segment.start, node: row, ids});
+  }
+  const loose = data.loose.map(flag => looseRow(flag, false));
+  const mine = state.manual.filter(f => f.segment_id === null).map(flag => looseRow(flag, true));
+  return rows.concat(loose, mine).sort((a, b) => a.time - b.time);
+}
+
+function render() {
+  const chat = document.getElementById("chat");
+  bubbles = [];
+  chat.classList.toggle("wide", proposals.length > 0);
+  chat.replaceChildren(...chatRows().map(withProposals));
+  progress();
+}
+
+document.getElementById("add-here").onclick = () => {
+  const now = audio.currentTime;
+  const place = {segment_id: null, start: Math.max(now - 1, 0), end: Math.min(now + 1, clip.sec)};
+  const holder = document.getElementById("here-form");
+  holder.replaceChildren(manualForm(place, () => holder.replaceChildren()));
+};
+
+audio.ontimeupdate = () => {
+  const time = audio.currentTime;
+  document.getElementById("time").textContent = time.toFixed(1) + " s";
+  for (const {box, segment} of bubbles) {
+    const active = time >= segment.start && time <= segment.end;
+    if (active && !box.classList.contains("active")) box.scrollIntoView({block: "center", behavior: "smooth"});
+    box.classList.toggle("active", active);
+  }
+};
+
+fetch(api).then(response => response.json()).then(saved => {
+  state = {...state, ...saved};
+  render();
+});
+</script>
+</body>
+</html>
